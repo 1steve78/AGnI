@@ -1,6 +1,6 @@
 import requests, time
 from bs4 import BeautifulSoup
-from config import HEADERS, REQUEST_TIMEOUT
+from seo_agent.config import HEADERS, REQUEST_TIMEOUT
 
 def scrape_products(base_url: str, pages: int = 3) -> list[dict]:
     all_products = []

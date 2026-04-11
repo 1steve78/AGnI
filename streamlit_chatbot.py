@@ -3,7 +3,7 @@ import uuid
 
 import streamlit as st
 
-from memory import (
+from seo_agent.storage import (
     delete_session,
     get_all_sessions,
     init_db,
@@ -13,7 +13,7 @@ from memory import (
 
 
 WELCOME_MESSAGE = (
-    "Ask me for SEO writing, research, code, web search, analysis, or scraping. "
+    "Ask me for SEO writing, research, code, web search, analysis, Obsidian notes, or scraping. "
     "For scraping, include a URL and say whether it is static, JavaScript, "
     "or product listings."
 )
@@ -87,19 +87,20 @@ st.markdown(
 
 @st.cache_resource(show_spinner=False)
 def load_agent():
-    from main import INITIAL_STATE, graph
+    from seo_agent.agent import INITIAL_STATE, graph
 
     return graph, INITIAL_STATE
 
 
-def run_agent(user_input: str, history: list[dict] | None = None) -> dict:
+def run_agent(user_input: str, session_id: str, history: list[dict] | None = None) -> dict:
     graph, initial_state = load_agent()
     state = {
         **initial_state,
         "user_input": user_input,
         "chat_history": history or [],
     }
-    return graph.invoke(state)
+    config = {"configurable": {"thread_id": session_id}}
+    return graph.invoke(state, config=config)
 
 
 def reset_chat() -> None:
@@ -150,9 +151,10 @@ with st.sidebar:
         st.rerun()
 
     st.divider()
-    st.write("Tools available in `main.py`:")
+    st.write("Tools available in `seo_agent/agent.py`:")
     st.markdown(
         """
+        <span class="tool-pill">obsidian notes</span>
         <span class="tool-pill">seo</span>
         <span class="tool-pill">code</span>
         <span class="tool-pill">research</span>
@@ -175,7 +177,7 @@ with st.sidebar:
 
 
 st.title("Apna Agent Chatbot")
-st.caption("Chat with your LangGraph agent from `main.py`.")
+st.caption("Chat with your LangGraph agent from `seo_agent/agent.py`.")
 
 
 for message in st.session_state.messages:
@@ -201,7 +203,7 @@ if prompt:
     with st.chat_message("assistant"):
         with st.spinner("Thinking..."):
             try:
-                result = run_agent(prompt, history)
+                result = run_agent(prompt, st.session_state.session_id, history)
                 answer = result.get("final_output") or result.get("tool_output") or ""
                 if not answer:
                     answer = "I ran the graph, but it did not return a final output."

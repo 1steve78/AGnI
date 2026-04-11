@@ -1,13 +1,22 @@
+import asyncio
+import concurrent.futures
+import json
 import os, re
+import sys
+import uuid
 from typing import Optional, TypedDict
 from dotenv import load_dotenv
 from langchain_nvidia_ai_endpoints import ChatNVIDIA
 from langgraph.graph import END, START, StateGraph
+from mcp.client.session import ClientSession
+from mcp.client.stdio import stdio_client, StdioServerParameters
 from tavily import TavilyClient
+from langgraph.checkpoint.memory import MemorySaver
 
 # ── Import your scraper modules ───────────────────────────────────────────────
-from scrapers import scrape_many, scrape_js_pages, scrape_products
-from utils.file_helpers import save_json, save_csv
+from seo_agent.scraping import scrape_many, scrape_js_pages, scrape_products
+from seo_agent.utils.file_helpers import save_json, save_csv
+from seo_agent.vector_db import search_vector_db, add_to_vector_db
 
 load_dotenv()
 
@@ -99,6 +108,51 @@ def analysis_tool(input_text: str) -> str:
 
 # ── Scraping tools ────────────────────────────────────────────────────────────
 
+async def call_mcp_tool(tool_name: str, args: dict) -> str:
+    params = StdioServerParameters(command=sys.executable, args=["-m", "seo_agent.mcp_server"])
+    async with stdio_client(params) as (read_stream, write_stream):
+        async with ClientSession(read_stream, write_stream) as session:
+            await session.initialize()
+            result = await session.call_tool(tool_name, args)
+            return result.content[0].text
+
+
+async def smart_obsidian(input_text: str) -> str:
+    response = fast_llm.invoke(
+        f"""You are an Obsidian vault assistant. Based on the user request,
+decide which tool to call and extract the arguments.
+
+User request: {input_text}
+
+Available tools:
+- search_notes : args: {{"query": "...", "max_results": 10}}
+- read_note    : args: {{"path": "..."}}
+- create_note  : args: {{"path": "...", "content": "..."}}
+- edit_note    : args: {{"path": "...", "content": "...", "mode": "append" or "replace"}}
+
+Respond ONLY with valid JSON like:
+{{"tool": "create_note", "args": {{"path": "Ideas/MCP-thoughts", "content": "..."}}}}
+
+No explanation. No markdown. Just JSON."""
+    )
+
+    raw = re.sub(r"```json|```", "", response.content).strip()
+    parsed = json.loads(raw)
+    return await call_mcp_tool(parsed["tool"], parsed["args"])
+
+
+def obsidian_tool(input_text: str) -> str:
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_running():
+            with concurrent.futures.ThreadPoolExecutor() as pool:
+                future = pool.submit(asyncio.run, smart_obsidian(input_text))
+                return future.result()
+        return loop.run_until_complete(smart_obsidian(input_text))
+    except Exception as exc:
+        return f"Obsidian error: {exc}"
+
+
 def general_tool(input_text: str) -> str:
     return fast_llm.invoke(
         f"You are a helpful assistant. Respond naturally to:\n\n{input_text}"
@@ -148,6 +202,35 @@ Give a clear, up-to-date, well-structured answer. Mention sources where relevant
         return fast_llm.invoke(prompt).content
     except Exception as e:
         return f"Web search failed: {e}"
+
+
+def vector_insert_tool(input_text: str) -> str:
+    """Inserts important facts or context into the vector memory database."""
+    try:
+        # We save it with a randomly generated UUID
+        add_to_vector_db(
+            texts=[input_text], 
+            metadatas=[{"source": "agent_memory"}], 
+            ids=[str(uuid.uuid4())]
+        )
+        return f"Successfully saved to Vector Memory: {input_text}"
+    except Exception as e:
+        return f"Failed to save to vector db: {e}"
+
+
+def vector_search_tool(input_text: str) -> str:
+    """Searches the vector memory database for relevant semantic documents."""
+    try:
+        results = search_vector_db(input_text, n_results=3)
+        if not results:
+            return "No relevant memories found in the vector database."
+        
+        output = "Found the following memories/documents:\n"
+        for r in results:
+            output += f"- {r['document']} (Score: {r['distance']})\n"
+        return output
+    except Exception as e:
+        return f"Vector search failed: {e}"
 
 
 def _extract_urls(text: str) -> list[str]:
@@ -219,6 +302,7 @@ def ecommerce_scraping_tool(input_text: str) -> str:
 
 # ── Tool registry ─────────────────────────────────────────────────────────────
 TOOLS = {
+    "obsidian_search":    obsidian_tool,
     "seo":                seo_tool,
     "code":               code_tool,
     "research":           research_tool,
@@ -229,12 +313,48 @@ TOOLS = {
     "static_scraping":    static_scraping_tool,
     "js_scraping":        js_scraping_tool,
     "ecommerce_scraping": ecommerce_scraping_tool,
+    "vector_insert":      vector_insert_tool,
+    "vector_search":      vector_search_tool,
 }
+
+
+OBSIDIAN_KEYWORDS = [
+    "obsidian",
+    "my vault",
+    "my notes",
+    "my note",
+    "save this",
+    "remember this",
+    "note this",
+    "store this",
+    "create a note",
+    "add a note",
+    "read note",
+    "edit note",
+    "append to",
+    "add to my",
+    "i wrote",
+    "projects/",
+    "ideas/",
+    "daily/",
+    ".md",
+]
+
+
+def precheck_obsidian(text: str) -> bool:
+    lower = text.lower()
+    return any(keyword in lower for keyword in OBSIDIAN_KEYWORDS)
 
 
 # ── Graph nodes ───────────────────────────────────────────────────────────────
 
 def master_node(state: AgentState) -> AgentState:
+    if precheck_obsidian(state["user_input"]):
+        state["tool_selected"] = "obsidian_search"
+        state["tool_input"] = state["user_input"]
+        state["needs_human_input"] = True
+        return state
+
     history_text = ""
     for message in state.get("chat_history", [])[-6:]:
         role = message.get("role", "").upper()
@@ -249,6 +369,7 @@ def master_node(state: AgentState) -> AgentState:
 New request: {state['user_input']}
 
 Available tools:
+- obsidian_search   : search, read, create, or edit notes in the local Obsidian vault
 - seo               : write SEO-optimized content
 - code              : generate or explain code
 - research          : gather facts and in-depth analysis from model knowledge
@@ -259,14 +380,21 @@ Available tools:
 - static_scraping   : scrape plain HTML websites (provide URL)
 - js_scraping       : scrape JavaScript-rendered websites (provide URL)
 - ecommerce_scraping: scrape product listings (provide URL + optional page count)
+- vector_insert     : save important facts, context, or instructions into semantic long-term memory
+- vector_search     : search the semantic long-term memory for previously saved facts or context
 
 Rules:
+- Use obsidian_search when the user mentions notes, vault, obsidian, remember this, save this, create note, read note, edit note, or a .md note path
+- Use vector_insert to explicitly memorize facts the user wants you to remember.
+- Use vector_search when the user asks you to recall something from memory or past context.
 - Use web_search when the user asks about anything recent, current, latest, live, today, news, prices, or time-sensitive
 - Use general for hi, hello, how are you, what can you do, or vague messages
 Reply with ONLY the tool name, nothing else."""
     )
 
     tool = response.content.strip().lower()
+    if tool == "obsidian":
+        tool = "obsidian_search"
     if tool not in TOOLS:
         tool = "general"
 
@@ -338,7 +466,8 @@ builder.add_edge("execute_tool", "summarise")
 builder.add_edge("summarise",    "finalize")
 builder.add_edge("finalize",     END)
 
-graph = builder.compile()
+memory = MemorySaver()
+graph = builder.compile(checkpointer=memory)
 
 
 # ── Run ───────────────────────────────────────────────────────────────────────

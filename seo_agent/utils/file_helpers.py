@@ -1,5 +1,5 @@
 import json, csv, os
-from config import OUTPUT_DIR
+from seo_agent.config import OUTPUT_DIR
 
 def ensure_output_dir():
     os.makedirs(OUTPUT_DIR, exist_ok=True)

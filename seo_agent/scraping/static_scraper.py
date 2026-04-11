@@ -1,6 +1,6 @@
 import requests, time, random
 from bs4 import BeautifulSoup
-from config import HEADERS, DEFAULT_DELAY, REQUEST_TIMEOUT
+from seo_agent.config import HEADERS, DEFAULT_DELAY, REQUEST_TIMEOUT
 
 def scrape_page(url: str) -> dict:
     response = requests.get(url, headers=HEADERS, timeout=REQUEST_TIMEOUT)

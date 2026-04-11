@@ -3,7 +3,7 @@ import time
 
 import streamlit as st
 
-from graph import app
+from seo_agent.social_agent import app
 
 
 st.set_page_config(
