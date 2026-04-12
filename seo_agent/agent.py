@@ -129,6 +129,9 @@ Available tools:
 - read_note    : args: {{"path": "..."}}
 - create_note  : args: {{"path": "...", "content": "..."}}
 - edit_note    : args: {{"path": "...", "content": "...", "mode": "append" or "replace"}}
+- finance_tracker : args: {{"action": "add_expense"|"list_expenses"|"analyze"|"savings_tips", "amount": 100, "category": "food", "description": "pizza", "date": "YYYY-MM-DD", "month": "YYYY-MM"}}
+- self_improve : args: {{"action": "log_failure"|"log_success"|"review"|"suggest_improvements"|"clear_log", "task": "...", "outcome": "...", "context": "...", "fix_applied": "..."}}
+- email_automation : args: {{"action": "read_inbox"|"draft_reply"|"send_email"|"classify_priority"|"add_followup"|"list_followups", "limit": 10, "to": "...", "subject": "...", "body": "...", "original_email": "...", "tone": "formal", "followup_note": "...", "followup_date": "YYYY-MM-DD"}}
 
 Respond ONLY with valid JSON like:
 {{"tool": "create_note", "args": {{"path": "Ideas/MCP-thoughts", "content": "..."}}}}
@@ -347,6 +350,22 @@ OBSIDIAN_KEYWORDS = [
     "ideas/",
     "daily/",
     ".md",
+    "expense",
+    "expenses",
+    "spend",
+    "spent",
+    "finance",
+    "savings",
+    "budget",
+    "email",
+    "inbox",
+    "send an email",
+    "reply to email",
+    "follow-up",
+    "log failure",
+    "log success",
+    "improve agent",
+    "review logs"
 ]
 
 
@@ -358,6 +377,12 @@ def precheck_obsidian(text: str) -> bool:
 # ── Graph nodes ───────────────────────────────────────────────────────────────
 
 def master_node(state: AgentState) -> AgentState:
+    # If the user pinned a specific tool from the UI, skip LLM routing
+    if state.get("tool_selected") and state["tool_selected"] in TOOLS:
+        state["tool_input"]        = state["tool_input"] or state["user_input"]
+        state["needs_human_input"] = True
+        return state
+
     if precheck_obsidian(state["user_input"]):
         state["tool_selected"] = "obsidian_search"
         state["tool_input"] = state["user_input"]
@@ -378,7 +403,7 @@ def master_node(state: AgentState) -> AgentState:
 New request: {state['user_input']}
 
 Available tools:
-- obsidian_search   : search, read, create, or edit notes in the local Obsidian vault
+- obsidian_search   : handle Obsidian vault AND finance tracking, email automation, self-improvement logs
 - seo               : write SEO-optimized content
 - code              : generate or explain code
 - research          : gather facts and in-depth analysis from model knowledge
@@ -393,7 +418,7 @@ Available tools:
 - vector_search     : search the semantic long-term memory for previously saved facts or context
 
 Rules:
-- Use obsidian_search when the user mentions notes, vault, obsidian, remember this, save this, create note, read note, edit note, or a .md note path
+- Use obsidian_search when the user mentions notes, vault, finance, expenses, budget, emails, inbox, or agent self-improvement logging
 - Use vector_insert to explicitly memorize facts the user wants you to remember.
 - Use vector_search when the user asks you to recall something from memory or past context.
 - Use web_search when the user asks about anything recent, current, latest, live, today, news, prices, or time-sensitive

@@ -18,6 +18,24 @@ WELCOME_MESSAGE = (
     "or product listings."
 )
 
+# ── Tool definitions (mirrors agent.py TOOLS keys) ────────────────────────────
+TOOL_OPTIONS = [
+    ("🤖 Auto",              "auto"),
+    ("📝 SEO",               "seo"),
+    ("💻 Code",              "code"),
+    ("🔬 Research",          "research"),
+    ("✍️ Writing",           "writing"),
+    ("📊 Analysis",          "analysis"),
+    ("🌐 Web Search",        "web_search"),
+    ("💬 General",           "general"),
+    ("🗒️ Obsidian Notes",    "obsidian_search"),
+    ("🕸️ Static Scraping",   "static_scraping"),
+    ("⚡ JS Scraping",       "js_scraping"),
+    ("🛒 E-commerce Scraping","ecommerce_scraping"),
+    ("🧠 Vector Insert",     "vector_insert"),
+    ("🔍 Vector Search",     "vector_search"),
+]
+
 init_db()
 
 
@@ -92,13 +110,22 @@ def load_agent():
     return graph, INITIAL_STATE
 
 
-def run_agent(user_input: str, session_id: str, history: list[dict] | None = None) -> dict:
+def run_agent(
+    user_input: str,
+    session_id: str,
+    history: list[dict] | None = None,
+    forced_tool: str | None = None,
+) -> dict:
     graph, initial_state = load_agent()
     state = {
         **initial_state,
         "user_input": user_input,
         "chat_history": history or [],
     }
+    # Bypass master-node routing when the user has selected a specific tool
+    if forced_tool and forced_tool != "auto":
+        state["tool_selected"] = forced_tool
+        state["tool_input"]    = user_input
     config = {"configurable": {"thread_id": session_id}}
     return graph.invoke(state, config=config)
 
@@ -120,6 +147,9 @@ if "messages" not in st.session_state:
     st.session_state.messages = saved_history if saved_history else [
         {"role": "assistant", "content": WELCOME_MESSAGE}
     ]
+
+if "selected_tool" not in st.session_state:
+    st.session_state.selected_tool = "auto"
 
 
 with st.sidebar:
@@ -151,23 +181,13 @@ with st.sidebar:
         st.rerun()
 
     st.divider()
-    st.write("Tools available in `seo_agent/agent.py`:")
-    st.markdown(
-        """
-        <span class="tool-pill">obsidian notes</span>
-        <span class="tool-pill">seo</span>
-        <span class="tool-pill">code</span>
-        <span class="tool-pill">research</span>
-        <span class="tool-pill">writing</span>
-        <span class="tool-pill">analysis</span>
-        <span class="tool-pill">web search</span>
-        <span class="tool-pill">general</span>
-        <span class="tool-pill">static scraping</span>
-        <span class="tool-pill">JS scraping</span>
-        <span class="tool-pill">e-commerce scraping</span>
-        """,
-        unsafe_allow_html=True,
+    st.write("Available tools:")
+    pills_html = "".join(
+        f'<span class="tool-pill">{label}</span>'
+        for label, _ in TOOL_OPTIONS
+        if _ != "auto"
     )
+    st.markdown(pills_html, unsafe_allow_html=True)
     st.divider()
     show_debug = st.toggle("Show routing details", value=True)
     if st.button("Clear chat", use_container_width=True):
@@ -190,6 +210,49 @@ for message in st.session_state.messages:
                 st.write(f"Human check: `{message.get('human_feedback')}`")
 
 
+# ── Tool selector ─────────────────────────────────────────────────────────────
+st.markdown(
+    """
+    <style>
+    div[data-testid="stHorizontalBlock"] > div {
+        padding: 0 0.15rem !important;
+    }
+    .tool-btn > button {
+        font-size: 0.78rem !important;
+        padding: 0.25rem 0.5rem !important;
+        border-radius: 20px !important;
+        white-space: nowrap;
+    }
+    .tool-btn-active > button {
+        font-size: 0.78rem !important;
+        padding: 0.25rem 0.5rem !important;
+        border-radius: 20px !important;
+        white-space: nowrap;
+        background: #5865f2 !important;
+        border-color: #5865f2 !important;
+        color: #ffffff !important;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+tool_cols = st.columns(len(TOOL_OPTIONS))
+for col, (label, key) in zip(tool_cols, TOOL_OPTIONS):
+    is_active = st.session_state.selected_tool == key
+    btn_class = "tool-btn-active" if is_active else "tool-btn"
+    with col:
+        st.markdown(f'<div class="{btn_class}">', unsafe_allow_html=True)
+        if st.button(label, key=f"tool_btn_{key}", use_container_width=True):
+            st.session_state.selected_tool = key
+            st.rerun()
+        st.markdown("</div>", unsafe_allow_html=True)
+
+# Show which tool is currently pinned
+if st.session_state.selected_tool != "auto":
+    active_label = next(l for l, k in TOOL_OPTIONS if k == st.session_state.selected_tool)
+    st.info(f"🔒 Tool locked to **{active_label}** — the agent will skip routing and use it directly.")
+
 prompt = st.chat_input("Type your request...")
 
 if prompt:
@@ -203,7 +266,12 @@ if prompt:
     with st.chat_message("assistant"):
         with st.spinner("Thinking..."):
             try:
-                result = run_agent(prompt, st.session_state.session_id, history)
+                result = run_agent(
+                    prompt,
+                    st.session_state.session_id,
+                    history,
+                    forced_tool=st.session_state.selected_tool,
+                )
                 answer = result.get("final_output") or result.get("tool_output") or ""
                 if not answer:
                     answer = "I ran the graph, but it did not return a final output."
