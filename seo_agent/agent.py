@@ -143,12 +143,21 @@ No explanation. No markdown. Just JSON."""
 
 def obsidian_tool(input_text: str) -> str:
     try:
-        loop = asyncio.get_event_loop()
-        if loop.is_running():
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+
+        if loop is not None and loop.is_running():
             with concurrent.futures.ThreadPoolExecutor() as pool:
-                future = pool.submit(asyncio.run, smart_obsidian(input_text))
+                def _run_in_new_loop():
+                    new_loop = asyncio.new_event_loop()
+                    asyncio.set_event_loop(new_loop)
+                    return new_loop.run_until_complete(smart_obsidian(input_text))
+                future = pool.submit(_run_in_new_loop)
                 return future.result()
-        return loop.run_until_complete(smart_obsidian(input_text))
+        else:
+            return asyncio.run(smart_obsidian(input_text))
     except Exception as exc:
         return f"Obsidian error: {exc}"
 
