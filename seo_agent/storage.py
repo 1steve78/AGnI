@@ -1,8 +1,58 @@
+import hashlib
 import os
+import sqlite3
 from datetime import datetime
+from pathlib import Path
 from sqlalchemy import create_engine, Column, Integer, String, Text, DateTime
 from sqlalchemy.orm import declarative_base, sessionmaker
 from dotenv import load_dotenv
+
+# Local SQLite file used exclusively for the response cache
+_CACHE_DB = Path(__file__).parent.parent / "response_cache.db"
+
+
+def _cache_conn() -> sqlite3.Connection:
+    """Return a sqlite3 connection to the local response-cache DB."""
+    conn = sqlite3.connect(_CACHE_DB)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS response_cache (
+            query_hash TEXT PRIMARY KEY,
+            query      TEXT,
+            response   TEXT,
+            tool_used  TEXT,
+            created_at TEXT DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.commit()
+    return conn
+
+
+def get_cached_response(query: str) -> str | None:
+    """Return a previously cached LLM response, or None if not found."""
+    query_hash = hashlib.md5(query.lower().strip().encode()).hexdigest()
+    with _cache_conn() as conn:
+        row = conn.execute(
+            "SELECT response FROM response_cache WHERE query_hash = ?",
+            (query_hash,),
+        ).fetchone()
+    return row[0] if row else None
+
+
+def cache_response(query: str, response: str, tool_used: str = "") -> None:
+    """Persist an LLM response so identical future queries are instant."""
+    query_hash = hashlib.md5(query.lower().strip().encode()).hexdigest()
+    with _cache_conn() as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO response_cache
+                (query_hash, query, response, tool_used)
+            VALUES (?, ?, ?, ?)
+            """,
+            (query_hash, query, response, tool_used),
+        )
+        conn.commit()
 
 load_dotenv()
 

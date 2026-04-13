@@ -13,10 +13,11 @@ from mcp.client.stdio import stdio_client, StdioServerParameters
 from tavily import TavilyClient
 from langgraph.checkpoint.memory import MemorySaver
 
-# ── Import your scraper modules ───────────────────────────────────────────────
-from seo_agent.scraping import scrape_many, scrape_js_pages, scrape_products
+# ── File helpers (always needed) ──────────────────────────────────────────────
 from seo_agent.utils.file_helpers import save_json, save_csv
 from seo_agent.vector_db import search_vector_db, add_to_vector_db
+# NOTE: scraper imports are lazy (inside each tool function) to avoid
+# loading Playwright/BS4 at startup and shave ~2s off cold-start time.
 
 load_dotenv()
 
@@ -68,12 +69,15 @@ fast_llm     = _build_llm(FAST_MODEL)
 class AgentState(TypedDict):
     user_input:        str
     chat_history:      list
-    tool_selected:     Optional[str]
+    tool_plan:         list           # list of tools to run, e.g. ["web_search", "seo"]
+    tool_outputs:      dict           # {tool_name: output_text}
+    tool_selected:     Optional[str]  # kept for UI forced-tool compatibility
     tool_input:        Optional[str]
-    tool_output:       Optional[str]
+    tool_output:       Optional[str]  # last tool output (backward compat)
     needs_human_input: bool
     human_feedback:    Optional[str]
     final_output:      Optional[str]
+    token_usage:       dict           # {"input": int, "output": int, "total": int}
 
 
 # ── LLM-based tools ───────────────────────────────────────────────────────────
@@ -261,6 +265,7 @@ def static_scraping_tool(input_text: str) -> str:
     Saves raw results to output/static_results.json and returns
     a trimmed text summary for the LLM.
     """
+    from seo_agent.scraping import scrape_many   # lazy import
     urls = _extract_urls(input_text) or ["https://news.ycombinator.com"]
     results = scrape_many(urls)
     save_json(results, "static_results.json")
@@ -278,6 +283,7 @@ def js_scraping_tool(input_text: str) -> str:
     Scrapes JS-rendered pages (React/Vue SPAs) found in input_text.
     Saves raw results to output/js_results.json.
     """
+    from seo_agent.scraping import scrape_js_pages   # lazy import
     urls = _extract_urls(input_text) or ["https://quotes.toscrape.com/js/"]
     results = scrape_js_pages(urls)
     save_json(results, "js_results.json")
@@ -295,6 +301,7 @@ def ecommerce_scraping_tool(input_text: str) -> str:
     Scrapes product listings from an e-commerce page URL in input_text.
     Saves results to output/products.csv and returns a plain-text summary.
     """
+    from seo_agent.scraping import scrape_products   # lazy import
     urls = _extract_urls(input_text)
     base_url = urls[0] if urls else "https://books.toscrape.com/catalogue"
 
@@ -329,6 +336,46 @@ TOOLS = {
     "vector_search":      vector_search_tool,
 }
 
+
+# ── Streaming helper (used by Streamlit for single-tool calls) ──────────────────
+
+# Tools that can stream tokens directly from the LLM
+_STREAMABLE_TOOLS = {"seo", "code", "research", "writing", "analysis", "general"}
+
+_STREAM_PROMPTS = {
+    "seo":      lambda t: f"Generate SEO-optimized content for:\n\n{t}\n\nFocus on keywords and structure for maximum search visibility.",
+    "code":     lambda t: f"Generate well-documented code for:\n\n{t}",
+    "research": lambda t: f"Research and provide insights on:\n\n{t}\n\nInclude statistics and references.",
+    "writing":  lambda t: f"Generate high-quality written content for:\n\n{t}",
+    "analysis": lambda t: f"Analyze the following and provide key insights:\n\n{t}\n\nIdentify patterns and highlight actionable takeaways.",
+    "general":  lambda t: f"You are a helpful assistant. Respond naturally to:\n\n{t}",
+}
+
+_STREAM_LLMS = {
+    "seo":      lambda: seo_llm,
+    "code":     lambda: code_llm,
+    "research": lambda: research_llm,
+    "writing":  lambda: fast_llm,
+    "analysis": lambda: fast_llm,
+    "general":  lambda: fast_llm,
+}
+
+
+def stream_tool_output(tool_name: str, input_text: str):
+    """
+    Return a token-stream iterator for LLM-backed tools.
+    Returns None for non-streamable tools (scraping, web_search, obsidian).
+    Pass the return value straight to st.write_stream().
+    """
+    if tool_name not in _STREAMABLE_TOOLS:
+        return None
+    llm    = _STREAM_LLMS[tool_name]()
+    prompt = _STREAM_PROMPTS[tool_name](input_text)
+    return llm.stream(prompt)
+
+
+# ── Parallel execution pool ─────────────────────────────────────────────────────
+_tool_executor = concurrent.futures.ThreadPoolExecutor(max_workers=4)
 
 OBSIDIAN_KEYWORDS = [
     "obsidian",
@@ -377,70 +424,84 @@ def precheck_obsidian(text: str) -> bool:
 # ── Graph nodes ───────────────────────────────────────────────────────────────
 
 def master_node(state: AgentState) -> AgentState:
-    # If the user pinned a specific tool from the UI, skip LLM routing
+    # ── Forced tool from UI: wrap in a single-item plan ──────────────────────
     if state.get("tool_selected") and state["tool_selected"] in TOOLS:
+        state["tool_plan"]         = [state["tool_selected"]]
         state["tool_input"]        = state["tool_input"] or state["user_input"]
         state["needs_human_input"] = True
         return state
 
+    # ── Obsidian fast-path ────────────────────────────────────────────────────
     if precheck_obsidian(state["user_input"]):
-        state["tool_selected"] = "obsidian_search"
-        state["tool_input"] = state["user_input"]
+        state["tool_plan"]         = ["obsidian_search"]
+        state["tool_selected"]     = "obsidian_search"
+        state["tool_input"]        = state["user_input"]
         state["needs_human_input"] = True
         return state
 
+    # ── LLM-based multi-tool planner ─────────────────────────────────────────
     history_text = ""
     for message in state.get("chat_history", [])[-6:]:
-        role = message.get("role", "").upper()
+        role    = message.get("role", "").upper()
         content = message.get("content", "")
         history_text += f"{role}: {content}\n"
 
     response = master_model.invoke(
-        f"""You are a task router. Here is the conversation so far:
+        f"""You are a task planner. Given the request, decide which tools to use and in what order.
 
+Conversation so far:
 {history_text}
 
 New request: {state['user_input']}
 
 Available tools:
-- obsidian_search   : handle Obsidian vault AND finance tracking, email automation, self-improvement logs
 - seo               : write SEO-optimized content
 - code              : generate or explain code
-- research          : gather facts and in-depth analysis from model knowledge
+- research          : in-depth analysis from model knowledge
 - writing           : general writing tasks
 - analysis          : analyse data or text
-- web_search        : search the web for recent or current information, news, prices, events
-- general           : greetings, small talk, simple generic questions, anything that does not fit above
-- static_scraping   : scrape plain HTML websites (provide URL)
-- js_scraping       : scrape JavaScript-rendered websites (provide URL)
-- ecommerce_scraping: scrape product listings (provide URL + optional page count)
-- vector_insert     : save important facts, context, or instructions into semantic long-term memory
-- vector_search     : search the semantic long-term memory for previously saved facts or context
+- web_search        : fetch recent/current information from the web
+- general           : greetings, small talk, vague messages
+- obsidian_search   : Obsidian vault, notes, finance, email, self-improvement logs
+- static_scraping   : scrape plain HTML pages (needs URL)
+- js_scraping       : scrape JS-rendered pages (needs URL)
+- ecommerce_scraping: scrape product listings (needs URL)
+- vector_insert     : save facts into semantic long-term memory
+- vector_search     : recall facts from semantic long-term memory
 
 Rules:
-- Use obsidian_search when the user mentions notes, vault, finance, expenses, budget, emails, inbox, or agent self-improvement logging
-- Use vector_insert to explicitly memorize facts the user wants you to remember.
-- Use vector_search when the user asks you to recall something from memory or past context.
-- Use web_search when the user asks about anything recent, current, latest, live, today, news, prices, or time-sensitive
-- Use general for hi, hello, how are you, what can you do, or vague messages
-Reply with ONLY the tool name, nothing else."""
+- For simple requests return ONE tool
+- For complex requests return MULTIPLE tools in execution order (max 3)
+- Use web_search FIRST if recent data is needed before writing
+- Use obsidian_search for anything about notes, vault, finance, expenses, email, inbox, self-improvement
+- Use vector_insert/vector_search for explicit memory save/recall
+- Use general for hi/hello/how are you
+- Output MUST be valid JSON: {{"tools": ["tool1", "tool2"]}}
+
+Return ONLY the JSON, nothing else."""
     )
 
-    tool = response.content.strip().lower()
-    if tool == "obsidian":
-        tool = "obsidian_search"
-    if tool not in TOOLS:
-        tool = "general"
+    # ── Parse the plan safely ─────────────────────────────────────────────────
+    try:
+        raw  = re.sub(r"```json|```", "", response.content).strip()
+        plan = json.loads(raw).get("tools", [])
+        plan = [t for t in plan if t in TOOLS][:3]   # validate & cap at 3
+        if not plan:
+            plan = ["general"]
+    except Exception:
+        plan = ["general"]
 
-    state["tool_selected"]     = tool
+    state["tool_plan"]         = plan
+    state["tool_selected"]     = plan[0]        # backward compat
     state["tool_input"]        = state["user_input"]
     state["needs_human_input"] = True
     return state
 
 
 def human_check(state: AgentState) -> AgentState:
-    print(f"\n[human_check] Tool selected : {state['tool_selected']}")
-    print(f"[human_check] Input preview : {state['tool_input'][:120]}")
+    plan = state.get("tool_plan") or [state.get("tool_selected", "?")]
+    print(f"\n[human_check] Tool plan    : {' → '.join(plan)}")
+    print(f"[human_check] Input preview: {(state.get('tool_input') or '')[:120]}")
     # Replace with LangGraph interrupt() for real human-in-the-loop
     state["human_feedback"]    = "approved"
     state["needs_human_input"] = False
@@ -448,6 +509,7 @@ def human_check(state: AgentState) -> AgentState:
 
 
 def execute_tool(state: AgentState) -> AgentState:
+    """Legacy single-tool executor — kept for safety; not used in main graph."""
     tool_func = TOOLS.get(state["tool_selected"])
     if not tool_func:
         state["tool_output"] = f"Error: unknown tool '{state['tool_selected']}'"
@@ -459,61 +521,155 @@ def execute_tool(state: AgentState) -> AgentState:
     return state
 
 
-def summarise_node(state: AgentState) -> AgentState:
+def execute_tools(state: AgentState) -> AgentState:
     """
-    For scraping tools, pass the raw scraped text back through an LLM
-    so the final answer is readable prose, not a data dump.
+    Smart parallel executor:
+    - Tools that MUST run first (web_search) execute sequentially.
+    - All remaining independent tools run in parallel via ThreadPoolExecutor.
+    - If only one tool in the plan, runs it directly (no overhead).
     """
-    scraping_tools = {"static_scraping", "js_scraping", "ecommerce_scraping"}
+    plan:   list = state.get("tool_plan") or []
+    inp:    str  = state.get("tool_input") or state["user_input"]
+    outputs: dict = {}
 
-    if state["tool_selected"] in scraping_tools:
-        response = fast_llm.invoke(
-            f"Summarise the following scraped content clearly and concisely:\n\n"
-            f"{state['tool_output'][:3000]}"
-        )
-        state["final_output"] = response.content
-    else:
-        state["final_output"] = state["tool_output"]
+    # Tools that must complete before others (they produce context for the rest)
+    MUST_RUN_FIRST = {"web_search"}
 
+    # ── 1. Run sequential-first tools ──────────────────────────────────────────
+    first_tools     = [t for t in plan if t in MUST_RUN_FIRST]
+    remaining_tools = [t for t in plan if t not in MUST_RUN_FIRST]
+    enriched_input  = inp
+
+    for tool_name in first_tools:
+        tool_func = TOOLS.get(tool_name)
+        if not tool_func:
+            outputs[tool_name] = f"Error: unknown tool '{tool_name}'"
+            continue
+        try:
+            print(f"[execute_tools] Sequential: {tool_name}")
+            result             = tool_func(inp)
+            outputs[tool_name] = result
+            # Enrich context for downstream parallel tools
+            enriched_input = (
+                f"Original request: {state['user_input']}\n\n"
+                f"Web search results:\n{result[:2000]}\n\n"
+                f"Now continue with the next task."
+            )
+        except Exception as e:
+            outputs[tool_name] = f"Tool error in {tool_name}: {e}"
+
+    # ── 2. Run remaining tools in parallel ───────────────────────────────────
+    if remaining_tools:
+        context = enriched_input  # snapshot; each thread reads, never writes
+
+        def _run(tool_name: str) -> tuple[str, str]:
+            tf = TOOLS.get(tool_name)
+            if not tf:
+                return tool_name, f"Error: unknown tool '{tool_name}'"
+            try:
+                print(f"[execute_tools] Parallel:   {tool_name}")
+                return tool_name, tf(context)
+            except Exception as e:
+                return tool_name, f"Tool error in {tool_name}: {e}"
+
+        futures = {
+            _tool_executor.submit(_run, t): t for t in remaining_tools
+        }
+        for future in concurrent.futures.as_completed(futures):
+            name, result = future.result()
+            outputs[name] = result
+
+    state["tool_outputs"] = outputs
+    # Preserve insertion order for synthesise_node
+    state["tool_output"]  = (outputs.get(plan[-1], "") if plan else "")
+    return state
+
+
+def synthesise_node(state: AgentState) -> AgentState:
+    """
+    Single tool  → clean up scraping noise; pass other tools straight through.
+    Multiple tools → ask the LLM to merge all outputs into one cohesive answer.
+    """
+    outputs = state.get("tool_outputs") or {}
+    plan    = state.get("tool_plan")    or [state.get("tool_selected", "")]
+
+    # ── Single tool ───────────────────────────────────────────────────────────
+    if len(plan) == 1:
+        tool = plan[0]
+        if tool in {"static_scraping", "js_scraping", "ecommerce_scraping"}:
+            response = fast_llm.invoke(
+                f"Summarise this scraped content clearly:\n\n{outputs.get(tool, '')[:3000]}"
+            )
+            state["final_output"] = response.content
+        else:
+            state["final_output"] = outputs.get(tool) or state.get("tool_output") or ""
+        return state
+
+    # ── Multiple tools — synthesise ───────────────────────────────────────────
+    combined = ""
+    for tool_name, output in outputs.items():
+        combined += f"\n\n### {tool_name.upper()} OUTPUT ###\n{output[:1500]}"
+
+    response = fast_llm.invoke(
+        f"""The user asked: {state['user_input']}
+
+Multiple tools produced these outputs:
+{combined}
+
+Synthesise everything into one clear, cohesive, well-structured final answer.
+Do not mention the tool names. Just give the best possible response."""
+    )
+    state["final_output"] = response.content
     return state
 
 
 def finalize_node(state: AgentState) -> AgentState:
     print("\n=== Agent output ===")
     _safe_print(state["final_output"])
+    # Rough token estimate (1 token ≈ 4 chars)
+    inp_tok = len(state["user_input"]) // 4
+    out_tok = len(state.get("final_output") or "") // 4
+    state["token_usage"] = {
+        "input":  inp_tok,
+        "output": out_tok,
+        "total":  inp_tok + out_tok,
+    }
     return state
 
 
 # ── Build graph ───────────────────────────────────────────────────────────────
 builder = StateGraph(AgentState)
 
-builder.add_node("master",       master_node)
-builder.add_node("human_check",  human_check)
-builder.add_node("execute_tool", execute_tool)
-builder.add_node("summarise",    summarise_node)
-builder.add_node("finalize",     finalize_node)
+builder.add_node("master",        master_node)
+builder.add_node("human_check",   human_check)
+builder.add_node("execute_tools", execute_tools)   # multi-tool sequential executor
+builder.add_node("synthesise",    synthesise_node)  # merges outputs
+builder.add_node("finalize",      finalize_node)
 
-builder.add_edge(START,          "master")
-builder.add_edge("master",       "human_check")
-builder.add_edge("human_check",  "execute_tool")
-builder.add_edge("execute_tool", "summarise")
-builder.add_edge("summarise",    "finalize")
-builder.add_edge("finalize",     END)
+builder.add_edge(START,            "master")
+builder.add_edge("master",         "human_check")
+builder.add_edge("human_check",    "execute_tools")
+builder.add_edge("execute_tools",  "synthesise")
+builder.add_edge("synthesise",     "finalize")
+builder.add_edge("finalize",       END)
 
 memory = MemorySaver()
-graph = builder.compile(checkpointer=memory)
+graph  = builder.compile(checkpointer=memory)
 
 
 # ── Run ───────────────────────────────────────────────────────────────────────
 INITIAL_STATE: AgentState = {
     "user_input":        "",
     "chat_history":      [],
+    "tool_plan":         [],
+    "tool_outputs":      {},
     "tool_selected":     None,
     "tool_input":        None,
     "tool_output":       None,
     "needs_human_input": False,
     "human_feedback":    None,
     "final_output":      None,
+    "token_usage":       {},
 }
 
 if __name__ == "__main__":
