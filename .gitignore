@@ -23,11 +23,6 @@ dist/
 .ruff_cache/
 
 # Local app state and generated files
-output/
-*.db
-*.sqlite
-*.sqlite3
-*.log
 
 # Streamlit
 .streamlit/secrets.toml

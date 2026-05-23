@@ -112,7 +112,19 @@ def get_all_sessions() -> list[tuple[str, str]]:
             func.min(Conversation.timestamp).label("created_at")
         ).group_by(Conversation.session).order_by(func.max(Conversation.id).desc()).all()
         
-        return [(row.session, str(row.created_at)) for row in query]
+        result = []
+        for row in query:
+            # Get the first user message for preview
+            first_msg = db.query(Conversation).filter(
+                Conversation.session == row.session, 
+                Conversation.role == "user"
+            ).order_by(Conversation.id.asc()).first()
+            
+            content = first_msg.content if first_msg else "New Chat..."
+            preview = (content[:22] + "…") if len(content) > 22 else content
+            result.append((row.session, preview))
+            
+        return result
     finally:
         db.close()
 

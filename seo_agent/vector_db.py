@@ -6,9 +6,15 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# Define embedding model. It uses the free local HuggingFace by default.
-model_name = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
-embeddings = HuggingFaceEmbeddings(model_name=model_name)
+# Define embedding model cache. Instantiated lazily.
+_embeddings = None
+
+def _get_embeddings():
+    global _embeddings
+    if _embeddings is None:
+        model_name = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+        _embeddings = HuggingFaceEmbeddings(model_name=model_name)
+    return _embeddings
 
 # Initialize ChromaDB client (persistent local directory)
 CHROMA_PATH = os.path.join(os.getcwd(), "chroma_db")
@@ -21,7 +27,7 @@ def get_or_create_collection(collection_name: str = "seo_knowledge"):
 def add_to_vector_db(texts: list[str], metadatas: list[dict], ids: list[str], collection_name: str = "seo_knowledge"):
     """Generates embeddings via HuggingFace and inserts them into ChromaDB."""
     collection = get_or_create_collection(collection_name)
-    embeds = embeddings.embed_documents(texts)
+    embeds = _get_embeddings().embed_documents(texts)
     collection.add(
         embeddings=embeds,
         documents=texts,
@@ -32,7 +38,7 @@ def add_to_vector_db(texts: list[str], metadatas: list[dict], ids: list[str], co
 def search_vector_db(query: str, n_results: int = 5, collection_name: str = "seo_knowledge") -> list[dict]:
     """Searches ChromaDB text embeddings for the nearest semantic matches."""
     collection = get_or_create_collection(collection_name)
-    query_embed = embeddings.embed_query(query)
+    query_embed = _get_embeddings().embed_query(query)
     
     results = collection.query(
         query_embeddings=[query_embed],

@@ -1,6 +1,17 @@
-# Apna Agent
+<div align="center">
 
-A multi-tool AI assistant built with **LangGraph**, **NVIDIA NIM**, and **Streamlit**. It routes your requests to the right specialist tool automatically, or lets you pick one manually from the chat UI.
+![AGNI — Autonomous Generative Neural Intelligence](assets/agni_hero.png)
+
+# AGNI
+### Autonomous Generative Neural Intelligence
+
+> *An elite multi-tool AI operations system built with LangGraph, NVIDIA NIM, and a premium terminal UI.*
+
+[![Python](https://img.shields.io/badge/Python-3.11+-FF7A1A?style=flat-square&logo=python&logoColor=white)]()
+[![LangGraph](https://img.shields.io/badge/LangGraph-Multi--Tool-D9A441?style=flat-square)]()
+[![TUI](https://img.shields.io/badge/Interface-Textual%20TUI-7B7B84?style=flat-square)]()
+
+</div>
 
 ---
 

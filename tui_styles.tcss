@@ -1,0 +1,454 @@
+/* ═══════════════════════════════════════════════════════════
+   AGNI — Autonomous Generative Neural Intelligence
+   Premium TUI Stylesheet v2.0
+   ═══════════════════════════════════════════════════════════ */
+
+/* ── Base ──────────────────────────────────────────────────── */
+Screen {
+    background: #0B0B0D;
+    color: #c5c6c7;
+}
+
+Footer {
+    background: #0B0B0D;
+    color: #7B7B84;
+}
+
+Footer .footer--key {
+    background: #1A1A1F;
+    color: #D9A441;
+}
+
+/* ── Root Layout Grid ─────────────────────────────────────── */
+#console-layout {
+    layout: grid;
+    grid-size: 3;
+    grid-columns: 28 1fr 36;
+    height: 100%;
+    width: 100%;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   SIDEBAR (Column 1)
+   ══════════════════════════════════════════════════════════════ */
+#sidebar {
+    layout: vertical;
+    background: #0F0F12;
+    border-right: solid #26262B;
+    height: 100%;
+    padding: 0;
+}
+
+.sidebar-title {
+    color: #FF7A1A;
+    text-align: center;
+    text-style: bold;
+    padding: 1 0;
+    background: #141417;
+    border-bottom: solid #26262B;
+    width: 100%;
+}
+
+.sidebar-sub {
+    color: #7B7B84;
+    text-align: center;
+    padding: 0 0 1 0;
+    background: #141417;
+    border-bottom: solid #26262B;
+    width: 100%;
+}
+
+.sidebar-section-header {
+    color: #7B7B84;
+    text-style: bold;
+    padding: 1 1 0 1;
+    width: 100%;
+}
+
+/* Session list takes up all remaining vertical space */
+#session-list {
+    height: 1fr;
+    background: transparent;
+    border: none;
+    padding: 0;
+    scrollbar-size: 1 1;
+}
+
+#session-list > ListItem {
+    padding: 0 1;
+    background: transparent;
+    color: #7B7B84;
+    border: none;
+    height: 2;
+}
+
+#session-list > ListItem:hover {
+    background: #1A1A1F;
+    color: #ffffff;
+}
+
+#session-list > ListItem.--highlight {
+    background: #1A1A1F;
+}
+
+#session-list > ListItem.active > Label {
+    color: #D9A441;
+    text-style: bold;
+}
+
+/* Action buttons — pinned to bottom of sidebar */
+#sidebar-actions {
+    layout: horizontal;
+    height: 3;
+    border-top: solid #26262B;
+    border-bottom: solid #26262B;
+}
+
+.sidebar-btn {
+    width: 50%;
+    height: 3;
+    background: #141417;
+    border: none;
+    color: #7B7B84;
+    text-align: center;
+}
+
+.sidebar-btn:hover {
+    background: #26262B;
+    color: #D9A441;
+}
+
+.sidebar-btn.clear:hover {
+    background: #2A1A1A;
+    color: #E4572E;
+}
+
+/* Stats panel — fixed height at bottom */
+#stats-panel {
+    height: auto;
+    padding: 1 1;
+    color: #7B7B84;
+    background: #0F0F12;
+}
+
+#stats-panel Label {
+    color: #7B7B84;
+    height: auto;
+    padding: 0;
+}
+
+#stats-title {
+    color: #D9A441;
+    text-style: bold;
+    padding-bottom: 1;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   CHAT COLUMN (Column 2)
+   ══════════════════════════════════════════════════════════════ */
+#chat-column {
+    layout: vertical;
+    height: 100%;
+    background: #0B0B0D;
+}
+
+/* Header bar */
+#chat-header {
+    height: 3;
+    border-bottom: solid #26262B;
+    background: #141417;
+    padding: 0 2;
+    layout: horizontal;
+    align: left middle;
+}
+
+#chat-header-title {
+    color: #D9A441;
+    text-style: bold;
+    content-align: left middle;
+    width: 1fr;
+}
+
+#chat-header-clock {
+    color: #7B7B84;
+    content-align: right middle;
+    width: auto;
+    padding: 0 0;
+}
+
+/* Main scrollable message area — takes all remaining space */
+#chat-messages {
+    height: 1fr;
+    overflow-y: auto;
+    padding: 1 2;
+    background: #0B0B0D;
+    scrollbar-size: 1 1;
+    scrollbar-color: #26262B;
+    scrollbar-color-hover: #7B7B84;
+}
+
+/* ── Chat Bubble Styles ─────────────────────────────────────── */
+ChatMessage {
+    margin-bottom: 1;
+    padding: 1 2;
+}
+
+/* User bubble — right-aligned look */
+ChatMessage.user {
+    background: #0F0F14;
+    border: solid #26262B;
+    border-right: solid #7B7B84;
+    color: #c5c6c7;
+    margin-left: 18;
+    margin-right: 2;
+}
+
+/* AGNI assistant bubble — left-aligned, ember accent */
+ChatMessage.assistant {
+    background: #141417;
+    border: solid #26262B;
+    border-left: solid #FF7A1A;
+    color: #c5c6c7;
+    margin-left: 2;
+    margin-right: 18;
+}
+
+/* System message */
+ChatMessage.system {
+    background: #1A1417;
+    border: solid #E4572E 20%;
+    border-left: solid #E4572E;
+    color: #E4572E;
+}
+
+.msg-header {
+    text-style: bold;
+    margin-bottom: 1;
+}
+
+.msg-header.user {
+    color: #7B7B84;
+}
+
+.msg-header.assistant {
+    color: #FF7A1A;
+}
+
+.msg-header.system {
+    color: #E4572E;
+}
+
+/* ── Tool Selector Bar ──────────────────────────────────────── */
+#tool-selector {
+    height: 3;
+    layout: horizontal;
+    background: #141417;
+    border-top: solid #26262B;
+    align: left middle;
+    padding: 0 1;
+}
+
+.tool-selector-label {
+    color: #7B7B84;
+    text-style: bold;
+    content-align: left middle;
+    width: auto;
+    padding: 0 1 0 0;
+}
+
+#tool-tabs-container {
+    layout: horizontal;
+    width: 1fr;
+    height: 100%;
+    align: left middle;
+}
+
+.tool-tab-btn {
+    height: 3;
+    background: transparent;
+    border: none;
+    color: #7B7B84;
+    min-width: 7;
+    content-align: center middle;
+}
+
+.tool-tab-btn:hover {
+    color: #ffffff;
+    background: #1A1A1F;
+}
+
+.tool-tab-btn.active {
+    color: #FF7A1A;
+    text-style: bold;
+    border-bottom: solid #FF7A1A;
+    background: #1A1A1F;
+}
+
+/* ── Input Bar ──────────────────────────────────────────────── */
+#input-container {
+    height: 6;
+    layout: horizontal;
+    background: #0F0F12;
+    padding: 1 2;
+    border-top: solid #26262B;
+    align: left middle;
+}
+
+#chat-input {
+    width: 1fr;
+    height: 4;
+    background: #141417;
+    border: solid #26262B;
+    color: #ffffff;
+    padding: 0 1;
+}
+
+#chat-input:focus {
+    border: solid #FF7A1A;
+    background: #1A1A1F;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   EVENT FEED / TIMELINE (Column 3)
+   ══════════════════════════════════════════════════════════════ */
+#timeline-panel {
+    layout: vertical;
+    background: #0F0F12;
+    border-left: solid #26262B;
+    height: 100%;
+    padding: 0;
+}
+
+.timeline-title {
+    color: #D9A441;
+    text-align: center;
+    text-style: bold;
+    padding: 1 0;
+    background: #141417;
+    border-bottom: solid #26262B;
+    width: 100%;
+}
+
+.timeline-sub {
+    color: #7B7B84;
+    text-align: center;
+    padding: 0 0 1 0;
+    background: #141417;
+    border-bottom: solid #26262B;
+    width: 100%;
+}
+
+/* Scrollable wrapper for timeline content */
+#timeline-scroll {
+    height: 1fr;
+    overflow-y: auto;
+    padding: 1 1;
+    scrollbar-size: 1 1;
+    scrollbar-color: #26262B;
+    scrollbar-color-hover: #7B7B84;
+}
+
+#timeline-list {
+    height: auto;
+    width: 100%;
+}
+
+/* ── Timeline Entry Markup Colors ──── */
+.start   { color: #FF7A1A; }
+.end     { color: #D9A441; }
+.error   { color: #E4572E; }
+.info    { color: #7B7B84; }
+
+/* ══════════════════════════════════════════════════════════════
+   COMMAND PALETTE MODAL
+   ══════════════════════════════════════════════════════════════ */
+CommandPaletteModal {
+    align: center middle;
+    background: rgba(0, 0, 0, 0.75);
+}
+
+#command-dialog {
+    width: 62;
+    height: auto;
+    max-height: 35;
+    background: #141417;
+    border: solid #FF7A1A;
+    padding: 1 2;
+    layout: vertical;
+}
+
+#command-title {
+    color: #FF7A1A;
+    text-align: center;
+    text-style: bold;
+    margin-bottom: 1;
+}
+
+#command-list {
+    height: 12;
+    background: #0B0B0D;
+    border: solid #26262B;
+    margin-bottom: 1;
+}
+
+#cmd-cancel {
+    width: 100%;
+    background: #1A1A1F;
+    color: #E4572E;
+    border: none;
+}
+
+#cmd-cancel:hover {
+    background: #E4572E;
+    color: #ffffff;
+    text-style: bold;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   STARTUP SPLASH
+   ══════════════════════════════════════════════════════════════ */
+#splash-screen {
+    align: center middle;
+    background: #0B0B0D;
+    layout: vertical;
+    width: 100%;
+    height: 100%;
+}
+
+#splash-flame {
+    text-align: center;
+    width: 100%;
+    margin-bottom: 1;
+    color: #FF7A1A;
+}
+
+#splash-logo {
+    text-align: center;
+    width: 100%;
+    margin-bottom: 0;
+}
+
+#splash-divider {
+    text-align: center;
+    color: #26262B;
+    width: 100%;
+}
+
+#splash-tagline {
+    text-align: center;
+    color: #7B7B84;
+    width: 100%;
+    margin-bottom: 1;
+}
+
+#splash-spacer {
+    height: 1;
+}
+
+#splash-status {
+    color: #FF7A1A;
+    text-align: center;
+    text-style: bold;
+    margin-top: 1;
+    width: 100%;
+}
