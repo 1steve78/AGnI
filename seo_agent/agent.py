@@ -16,6 +16,7 @@ from langgraph.checkpoint.memory import MemorySaver
 # ── File helpers (always needed) ──────────────────────────────────────────────
 from seo_agent.utils.file_helpers import save_json, save_csv
 from seo_agent.vector_db import search_vector_db, add_to_vector_db
+from seo_agent.skills import SkillRouter, SkillStore
 # NOTE: scraper imports are lazy (inside each tool function) to avoid
 # loading Playwright/BS4 at startup and shave ~2s off cold-start time.
 
@@ -335,7 +336,8 @@ TOOLS = {
     "vector_insert":      vector_insert_tool,
     "vector_search":      vector_search_tool,
 }
-
+skill_store = SkillStore(tools=TOOLS)
+skill_router = SkillRouter(skill_store)
 
 # ── Streaming helper (used by Streamlit for single-tool calls) ──────────────────
 
@@ -428,6 +430,16 @@ def master_node(state: AgentState) -> AgentState:
     if state.get("tool_selected") and state["tool_selected"] in TOOLS:
         state["tool_plan"]         = [state["tool_selected"]]
         state["tool_input"]        = state["tool_input"] or state["user_input"]
+        state["needs_human_input"] = True
+        return state
+
+    # ── Adaptive skill route ─────────────────────────────────────────────────
+    skill_store.record_input(state["user_input"])
+    skill = skill_router.route(state["user_input"], {"chat_history": state.get("chat_history", [])})
+    if skill:
+        state["tool_plan"]         = [skill.name]
+        state["tool_selected"]     = skill.name
+        state["tool_input"]        = state["user_input"]
         state["needs_human_input"] = True
         return state
 
